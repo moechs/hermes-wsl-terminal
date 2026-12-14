@@ -27,7 +27,7 @@ that: it is already there, it boots on first use, and Windows drives are mounted
 ## Requirements
 
 - Windows 10/11 with WSL, and at least one distro (`wsl -l -q` lists one).
-- Hermes 0.20.6 or newer.
+- Hermes 1.0.3 or newer.
 - Nothing else. The plugin has no Python dependencies and makes no network calls.
 
 ## Install
@@ -87,7 +87,7 @@ environment object.
 ## Development
 
 ```bash
-python -m pytest tests/test_config.py tests/test_wsl_cli.py   # no WSL or Hermes needed
+python -m pytest tests/test_config.py tests/test_wsl_cli.py tests/test_provider.py   # no WSL or Hermes needed
 python -m pytest tests/test_live_wsl.py                       # HERMES_WSL_LIVE=1 HERMES_SOURCE=/path/to/hermes-agent
 python scripts/check_hermes_contract.py --hermes-source /path/to/hermes-agent
 ```
@@ -116,8 +116,8 @@ under the MIT license (see `LICENSE`).
 
 Changes against upstream 0.1.0, for current Hermes:
 
-- `_wrap_command` accepts and forwards the keyword-only `cwd_fallback` that core passes.
-  Without it every command raises `TypeError`.
+- Relies on the base `_wrap_command` (no override), so the keyword-only `cwd_fallback`
+  core passes is handled by the installed Hermes version instead of a fixed signature.
 - Spawns `wsl.exe` with `-e` instead of `--`. The `--` form runs the script through a
   shell, which expands `$VARS` and re-parses quoting, so the wrapper Hermes builds around
   every command arrives mangled.
@@ -128,6 +128,14 @@ Changes against upstream 0.1.0, for current Hermes:
   `/root`, which is root-owned and 0700: a normal distro user cannot enter it, so every
   command ran in `/` with a cwd-fallback notice and relative paths resolved against the
   filesystem root.
+- Validates `HERMES_WSL_DISTRO` and `HERMES_WSL_USER` against the installed distros case-insensitively
+  before creating an environment, and reports an invalid distro or user instead of failing
+  with garbled `wsl.exe` output.
+- Normalizes drive-letter paths (`.`/`..`/duplicate separators) and leaves drive-relative
+  and bare UNC paths untouched instead of guessing a path; drops an unused
+  `HERMES_WSL_MOUNT_ROOT` constant.
+- Keeps the spawn helpers local, so the runtime imports only the published `BaseEnvironment`
+  plugin API.
 - Drops the cwd-marker rewrite, which is redundant once `-e` is used.
 
 Install: `hermes plugins install moechs/hermes-wsl-terminal`, then
