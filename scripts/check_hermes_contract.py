@@ -27,9 +27,7 @@ def main() -> int:
     try:
         from agent.terminal_env_provider import TerminalEnvironmentProvider
         from agent import terminal_env_registry
-        from tools.environments.base import BaseEnvironment, EnvironmentConnectionError
-        from tools.environments.base_output import _popen_bash
-        from tools.environments.remote_common import bash_argv
+        from tools.environments.base import BaseEnvironment
         from tools import terminal_tool_backends
         from hermes_wsl_terminal.environment import WslEnvironment
         from hermes_wsl_terminal.provider import WslProvider
@@ -46,9 +44,9 @@ def main() -> int:
     for method in ("init_session", "execute", "_run_bash", "cleanup"):
         if not callable(getattr(BaseEnvironment, method, None)):
             errors.append(f"BaseEnvironment.{method} is unavailable")
-    if not callable(_popen_bash) or not callable(bash_argv):
-        errors.append("Hermes' process/argv helpers are unavailable to plugins")
-    if "retry_hint" not in inspect.signature(EnvironmentConnectionError).parameters:
+    connection_error = getattr(sys.modules.get(BaseEnvironment.__module__),
+                               "EnvironmentConnectionError", None)
+    if connection_error is not None and "retry_hint" not in inspect.signature(connection_error).parameters:
         errors.append("EnvironmentConnectionError lacks retry_hint")
 
     provider = WslProvider()

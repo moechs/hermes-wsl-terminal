@@ -11,20 +11,82 @@ sees at ``/mnt/<drive>``.
 from __future__ import annotations
 
 import logging
+import subprocess
+import sys
 import threading
 from typing import Any, Optional
 
-from tools.environments.base import BaseEnvironment, EnvironmentConnectionError
-# The in-tree spawn-per-call backends use this pair too (see tools/environments/ssh.py): it
-# owns the Windows no-console-window flags and the utf-8 pipe setup, and bash_argv is the
-# shared ``bash [-l] -c <script>`` tail every backend sends.
-from tools.environments.base_output import _popen_bash
-from tools.environments.remote_common import bash_argv
+from tools.environments.base import BaseEnvironment
 
 from . import wsl
 from .config import DEFAULT_MOUNT_ROOT, to_posix_path
 
 logger = logging.getLogger(__name__)
+
+# The connection-error class lives beside the published BaseEnvironment; read it off the
+# same module object so this stays one public import, with a plain-RuntimeError fallback.
+EnvironmentConnectionError = getattr(
+    sys.modules.get(BaseEnvironment.__module__), "EnvironmentConnectionError", RuntimeError)
+
+# Keep a console window from flashing for every command when Hermes is launched from a GUI.
+_CREATE_NO_WINDOW = 0x08000000
+
+
+def _bash_argv(cmd_string: str, login: bool) -> list[str]:
+    """``bash [-l] -c <script>`` argv tail handed to ``wsl.exe -e``."""
+    return ["bash", "-l", "-c", cmd_string] if login else ["bash", "-c", cmd_string]
+
+
+def _pipe_stdin(proc: subprocess.Popen, data: str) -> None:
+    """Write *data* to proc.stdin on a daemon thread so a large payload cannot deadlock.
+
+    Writes through ``proc.stdin.buffer`` as UTF-8 bytes encoded with ``surrogateescape``
+    (exact inverse of the read-side decode, and no Windows text-mode ``\r\n`` rewriting).
+    The error, if any, is recorded on ``proc._hermes_stdin_errors`` — the attribute
+    ``BaseEnvironment._wait_for_process`` reads — and stdin is closed in ``finally``.
+    """
+    errors: list[BaseException] = []
+    proc._hermes_stdin_errors = errors
+
+    def _write():
+        if proc.stdin is None:
+            errors.append(RuntimeError("process stdin unavailable"))
+            return
+        target = getattr(proc.stdin, "buffer", proc.stdin)
+        try:
+            raw = data.encode("utf-8", "surrogateescape") if isinstance(data, str) else data
+            written = target.write(raw)
+            if written != len(raw):
+                raise RuntimeError(f"short stdin write: {written} of {len(raw)} bytes")
+        except (BrokenPipeError, OSError):
+            pass  # child closed stdin early — normal
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            try:
+                target.close()
+            except Exception:
+                pass
+
+    thread = threading.Thread(target=_write, daemon=True)
+    proc._hermes_stdin_thread = thread
+    thread.start()
+
+
+def _popen_bash(cmd: list[str], stdin_data: Optional[str] = None) -> subprocess.Popen:
+    """Spawn *cmd* with UTF-8 pipes and a hidden console window on Windows."""
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.PIPE if stdin_data is not None else subprocess.DEVNULL,
+        text=True, encoding="utf-8", errors="replace",
+        creationflags=_CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+    )
+    if stdin_data is not None:
+        _pipe_stdin(proc, stdin_data)
+    return proc
+
 
 #: ``wslpath`` is one CLI call per distro, and the answer cannot change while a session runs.
 #: Keyed by (exe, distro) so two Hermes profiles pointing at different distros stay apart.
@@ -106,19 +168,6 @@ class WslEnvironment(BaseEnvironment):
             result.setdefault("exit_code", result["returncode"])
         return result
 
-    def _wrap_command(self, command: str, cwd: str, *, cwd_fallback: bool = False) -> str:
-        """Pass the command through with the stock cwd marker.
-
-        The stock marker uses a command substitution to report the shell's directory. That
-        substitution only misreports when the script is spawned with ``--``, which runs it
-        through a shell and mangles it; with ``-e`` the argv arrives verbatim and the
-        substitution reports the correct directory, so no rewrite is needed.
-
-        ``cwd_fallback`` is keyword-only in the core signature and must be forwarded: a
-        subclass that omits it raises TypeError on every command.
-        """
-        return super()._wrap_command(command, cwd, cwd_fallback=cwd_fallback)
-
     def _run_bash(self, cmd_string: str, *, login: bool = False, timeout: int = 120,
                   stdin_data: Optional[str] = None):
         if self._closed:
@@ -138,7 +187,7 @@ class WslEnvironment(BaseEnvironment):
             # SHLVL != 1 makes bash_logout skip that branch. It must be set INSIDE the script:
             # an env= on the Popen does not cross wsl.exe.
             cmd_string = "SHLVL=2\n" + cmd_string
-        argv.extend(bash_argv(cmd_string, login))
+        argv.extend(_bash_argv(cmd_string, login))
         return _popen_bash(argv, stdin_data)
 
     # --- teardown ------------------------------------------------------------
