@@ -191,7 +191,7 @@ class WslProvider(TerminalEnvironmentProvider):
             chosen = resolve_distro(requested, distros,
                                     None if requested else wsl.default_distro(exe))
         except Exception:
-            chosen = None
+            chosen = distros[0] if not requested else match_distro(requested, distros)
         if chosen is None:
             rows.append((False, "WSL backend distro",
                          f"{requested} is not installed — this host has: {', '.join(distros)}"))
