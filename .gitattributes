@@ -1,0 +1,8 @@
+# Keep shell scripts and sources LF: they run inside WSL/Linux, where a CRLF
+# checkout fails with "bad interpreter: /usr/bin/env bash^M".
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+LICENSE text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf

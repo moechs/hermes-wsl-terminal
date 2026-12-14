@@ -106,28 +106,18 @@ class WslEnvironment(BaseEnvironment):
             result.setdefault("exit_code", result["returncode"])
         return result
 
-    def _wrap_command(self, command: str, cwd: str) -> str:
-        """Rewrite the trailing cwd marker so a ``cd`` survives to the next command.
+    def _wrap_command(self, command: str, cwd: str, *, cwd_fallback: bool = False) -> str:
+        """Pass the command through with the stock cwd marker.
 
-        The stock marker reads ``printf ... "$(pwd -P)"``. Under WSL, a forked-but-not-exec'd
-        child — which is what a command substitution is — is handed the directory ``wsl.exe``
-        started in, not the shell's current one, so the substitution keeps reporting the
-        session's first directory and Hermes never sees a ``cd`` take effect. An external
-        binary does inherit the real cwd (``/bin/pwd -P | tr -d '\\n'``, both coreutils), so the
-        marker is emitted as three commands that need no subshell. See VALIDATION.md for the
-        measurements.
+        The stock marker uses a command substitution to report the shell's directory. That
+        substitution only misreports when the script is spawned with ``--``, which runs it
+        through a shell and mangles it; with ``-e`` the argv arrives verbatim and the
+        substitution reports the correct directory, so no rewrite is needed.
 
-        If a future Hermes changes the marker's shape the replacement simply does not apply and
-        the stock behaviour returns — degraded, not broken.
+        ``cwd_fallback`` is keyword-only in the core signature and must be forwarded: a
+        subclass that omits it raises TypeError on every command.
         """
-        script = super()._wrap_command(command, cwd)
-        marker = self._cwd_marker
-        stock = f"printf '\\n{marker}%s{marker}\\n' \"$(pwd -P)\""
-        if stock not in script:
-            logger.debug("WSL: cwd marker shape changed upstream; keeping the stock marker")
-            return script
-        rewritten = (f"printf '\\n{marker}'; /bin/pwd -P | tr -d '\\n'; printf '{marker}\\n'")
-        return script.replace(stock, rewritten)
+        return super()._wrap_command(command, cwd, cwd_fallback=cwd_fallback)
 
     def _run_bash(self, cmd_string: str, *, login: bool = False, timeout: int = 120,
                   stdin_data: Optional[str] = None):
@@ -136,8 +126,18 @@ class WslEnvironment(BaseEnvironment):
         argv = [self._exe, "-d", self._distro]
         if self._user:
             argv.extend(["-u", self._user])
-        # ``--`` ends wsl.exe's own option parsing; everything after it is the Linux command.
-        argv.append("--")
+        # ``-e`` (exec) passes argv through verbatim. Do NOT use ``--``: that form runs the
+        # command through a shell, which expands $VARS and re-parses quoting before bash sees
+        # it, so the wrapper Hermes builds around every command arrives mangled (a quoted
+        # assignment becomes empty, nested quotes raise "unexpected EOF").
+        argv.append("-e")
+        if login:
+            # A login shell sources ~/.bash_logout on exit. Ubuntu's calls clear_console -q,
+            # which exits 1 with no console attached; under set -e that becomes the shell's
+            # status, so a write that succeeded reports a failure with an empty message.
+            # SHLVL != 1 makes bash_logout skip that branch. It must be set INSIDE the script:
+            # an env= on the Popen does not cross wsl.exe.
+            cmd_string = "SHLVL=2\n" + cmd_string
         argv.extend(bash_argv(cmd_string, login))
         return _popen_bash(argv, stdin_data)
 

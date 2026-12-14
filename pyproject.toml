@@ -1,26 +1,19 @@
-[build-system]
-requires = ["setuptools>=77"]
-build-backend = "setuptools.build_meta"
-
-[project]
-name = "hermes-wsl-terminal"
-version = "0.1.0"
-description = "WSL distro terminal backend for Hermes Agent"
-readme = "README.md"
-license = "MIT"
-license-files = ["LICENSE"]
-requires-python = ">=3.11"
-dependencies = []
-
-[project.urls]
-Homepage = "https://github.com/Yicheng-Mark/hermes-windows-plugins/tree/main/wsl-terminal"
-Issues = "https://github.com/Yicheng-Mark/hermes-windows-plugins/issues"
-
-[project.optional-dependencies]
-test = ["pytest>=8,<10"]
-
-[tool.setuptools.packages.find]
-include = ["hermes_wsl_terminal*"]
+# Tooling configuration only.
+#
+# This plugin is a stdlib-only package that Hermes imports straight from the plugin
+# directory, so there is nothing for PM to install and no [build-system] / [project]
+# table here on purpose.
+#
+# Declaring packaging metadata would make PM add the plugin to its uv workspace as a
+# member. Two sources of the same plugin (an older pin plus a newer one) then collide:
+#
+#   error: Two workspace members are both named `hermes-wsl-terminal`
+#
+# and `hermes plugins enable` fails with AdmissionRefused. `python_runtime: external` in
+# plugin.yaml does not prevent this, because workspace membership is decided from
+# `[build-system]` / `[tool.uv.package]` / extras in this file, not from the manifest.
+#
+# Keep it that way: no [project], no [build-system]. Test deps are installed ad hoc.
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

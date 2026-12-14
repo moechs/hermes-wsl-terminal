@@ -1,6 +1,16 @@
 name: hermes-wsl-terminal
-version: 0.1.0
+version: 0.1.1
 description: "Run Hermes terminal tools inside an existing WSL distro on Windows: a Linux shell over the same files Windows sees at /mnt/<drive>, with no Docker Desktop and no container to manage."
 author: Yicheng-Mark
+maintainer: moechs
+homepage: "https://github.com/moechs/hermes-wsl-terminal"
+repository: "https://github.com/moechs/hermes-wsl-terminal"
+upstream: "https://github.com/Yicheng-Mark/hermes-windows-plugins/tree/main/wsl-terminal"
 kind: backend
 requires_hermes: ">=0.20.6"
+# This backend is a single stdlib-only package with no runtime dependencies. Declaring it
+# external keeps PM from adding it to the uv workspace: two sources of the same plugin
+# (the old install plus a new pin) otherwise collide as duplicate workspace members named
+# `hermes-wsl-terminal`, and `hermes plugins enable` fails with "Two workspace members are
+# both named ...". The loader imports the package from the plugin directory itself.
+python_runtime: external

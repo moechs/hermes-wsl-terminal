@@ -33,7 +33,7 @@ that: it is already there, it boots on first use, and Windows drives are mounted
 ## Install
 
 ```bash
-hermes plugins install Yicheng-Mark/hermes-wsl-terminal
+hermes plugins install moechs/hermes-wsl-terminal
 hermes plugins enable hermes-wsl-terminal
 hermes config set terminal.backend wsl
 ```
@@ -106,3 +106,25 @@ scripts/check_hermes_contract.py   the plugin against a real Hermes checkout
 The two stdlib modules carry the rules a reviewer needs to check — what a Windows path becomes
 inside the distro, and how `wsl.exe`'s UTF-16 CLI output is decoded — and they are testable
 without a Hermes install or a distro.
+
+## Maintenance
+
+This repository is `moechs/hermes-wsl-terminal`, a maintained fork of
+[`Yicheng-Mark/hermes-windows-plugins#wsl-terminal`](https://github.com/Yicheng-Mark/hermes-windows-plugins/tree/main/wsl-terminal).
+Commit history is preserved from upstream, and the original author's copyright is retained
+under the MIT license (see `LICENSE`).
+
+Changes against upstream 0.1.0, for current Hermes:
+
+- `_wrap_command` accepts and forwards the keyword-only `cwd_fallback` that core passes.
+  Without it every command raises `TypeError`.
+- Spawns `wsl.exe` with `-e` instead of `--`. The `--` form runs the script through a
+  shell, which expands `$VARS` and re-parses quoting, so the wrapper Hermes builds around
+  every command arrives mangled.
+- Prepends `SHLVL=2` on login runs. A login shell sources `~/.bash_logout`, whose
+  `clear_console` exits 1 with no console attached; under `set -e` that makes a successful
+  write report failure.
+- Drops the cwd-marker rewrite, which is redundant once `-e` is used.
+
+Install: `hermes plugins install moechs/hermes-wsl-terminal`, then
+`hermes config set terminal.backend wsl`.

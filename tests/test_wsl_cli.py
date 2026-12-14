@@ -86,7 +86,7 @@ class TestVersion:
 
 
 class TestPathProbes:
-    def test_to_unix_path_quotes_the_windows_path(self, monkeypatch):
+    def test_to_unix_path_passes_the_windows_path_verbatim(self, monkeypatch):
         seen = {}
 
         def fake(argv, timeout=0):
@@ -95,11 +95,9 @@ class TestPathProbes:
 
         monkeypatch.setattr(wsl, "run_capture", fake)
         assert wsl.to_unix_path("wsl.exe", "Ubuntu", r"C:\Users\me") == "/mnt/c/Users/me/"
-        # wsl.exe runs what follows -- through a shell, so the path must arrive quoted or its
-        # backslashes are eaten as escapes.
-        assert seen["argv"][:5] == ["wsl.exe", "-d", "Ubuntu", "--", "/bin/sh"]
-        assert seen["argv"][5] == "-c"
-        assert seen["argv"][6] == "wslpath -u 'C:\\Users\\me'"
+        # -e passes argv through verbatim, so the path needs no quoting and no shell: it
+        # reaches wslpath exactly as given, backslashes included.
+        assert seen["argv"] == ["wsl.exe", "-d", "Ubuntu", "-e", "wslpath", "-u", r"C:\Users\me"]
 
     def test_to_unix_path_failure_is_none(self, monkeypatch):
         monkeypatch.setattr(wsl, "run_capture",
@@ -115,8 +113,7 @@ class TestPathProbes:
 
         monkeypatch.setattr(wsl, "run_capture", fake)
         assert wsl.mount_root("wsl.exe", "Ubuntu") == "/drives"
-        assert seen["argv"][:5] == ["wsl.exe", "-d", "Ubuntu", "--", "/bin/sh"]
-        assert seen["argv"][-1] == "wslpath -u 'C:\\'"
+        assert seen["argv"] == ["wsl.exe", "-d", "Ubuntu", "-e", "wslpath", "-u", "C:\\"]
 
     def test_mount_root_falls_back_when_wslpath_is_missing(self, monkeypatch):
         monkeypatch.setattr(wsl, "run_capture",

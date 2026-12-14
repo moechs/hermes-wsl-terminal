@@ -2,13 +2,12 @@
 
 Only three things are asked of the CLI: which distros exist, where a Windows path lands
 inside one, and whether it answers at all. Everything else (starting the distro, running the
-command, forwarding stdin) is a single ``wsl.exe -d <distro> -- bash -c`` spawn per command.
+command, forwarding stdin) is a single ``wsl.exe -d <distro> -e bash -c`` spawn per command.
 """
 
 from __future__ import annotations
 
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -112,13 +111,12 @@ def version(exe: str, *, timeout: float = 15.0) -> str:
 def to_unix_path(exe: str, distro: str, host_path: str, *, timeout: float = 15.0) -> Optional[str]:
     """Ask the distro itself to translate a path (``wslpath -u``), or None when it cannot.
 
-    The command goes through a shell because ``wsl.exe`` runs whatever follows ``--`` through
-    one: a Windows path handed over as a bare argument has its backslashes eaten as escapes
-    (``D:\\work`` arrives as ``D:work``). Quoting it is what makes the probe answer for the
-    path that was actually asked about.
+    ``-e`` passes argv through verbatim, so the path reaches ``wslpath`` exactly as given —
+    backslashes, spaces, quotes and ``$`` included. The ``--`` form would run it through a
+    shell instead, which eats backslashes as escapes unless the argument is quoted, and then
+    still mangles a UNC path.
     """
-    command = f"wslpath -u {shlex.quote(host_path)}"
-    result = run_capture([exe, "-d", distro, "--", "/bin/sh", "-c", command], timeout=timeout)
+    result = run_capture([exe, "-d", distro, "-e", "wslpath", "-u", host_path], timeout=timeout)
     if result.returncode != 0:
         return None
     text = decode_cli_output(result.stdout).strip()
