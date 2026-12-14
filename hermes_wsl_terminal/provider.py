@@ -17,7 +17,7 @@ from typing import Any, Optional
 from agent.terminal_env_provider import TerminalEnvironmentProvider
 
 from . import wsl
-from .config import ENV_DISTRO, ENV_USER, resolve_distro
+from .config import ENV_DISTRO, ENV_USER, match_distro, resolve_distro
 
 logger = logging.getLogger(__name__)
 
@@ -96,11 +96,27 @@ class WslProvider(TerminalEnvironmentProvider):
             logger.error("wsl backend selected, but no distro is installed. Install one with "
                          "`wsl --install -d Ubuntu`, then retry.")
             return False
-        wanted = (config.get("wsl_distro") or os.environ.get(ENV_DISTRO) or "").strip()
-        if wanted and wanted not in distros:
-            logger.error("wsl backend selected with distro %r, but this host has: %s",
-                         wanted, ", ".join(distros))
-            return False
+        wanted = (os.environ.get(ENV_DISTRO) or "").strip()
+        chosen = None
+        if wanted:
+            chosen = match_distro(wanted, distros)
+            if chosen is None:
+                logger.error("wsl backend selected with distro %r, but this host has: %s",
+                             wanted, ", ".join(distros))
+                return False
+        user = (os.environ.get(ENV_USER) or "").strip()
+        if user:
+            picked = chosen or resolve_distro("", distros, wsl.default_distro(exe))
+            try:
+                ok = wsl.user_exists(exe, picked, user)
+            except Exception as exc:
+                logger.error("wsl backend selected with HERMES_WSL_USER=%r, but the check failed: %s",
+                             user, exc)
+                return False
+            if not ok:
+                logger.error("wsl backend selected with HERMES_WSL_USER=%r, but distro %r has no such user",
+                             user, picked)
+                return False
         logger.info("wsl backend ready: %s (distros: %s)", exe, ", ".join(distros))
         return True
 
@@ -117,11 +133,25 @@ class WslProvider(TerminalEnvironmentProvider):
             return ("unavailable", f"{exe} did not answer `-l -q`.")
         if not distros:
             return ("needs_setup", "No distro is installed — `wsl --install -d Ubuntu`.")
-        try:
-            chosen = resolve_distro(os.environ.get(ENV_DISTRO), distros,
-                                    wsl.default_distro(exe, timeout=5))
-        except Exception:
-            chosen = distros[0]
+        requested = (os.environ.get(ENV_DISTRO) or "").strip()
+        if requested:
+            chosen = match_distro(requested, distros)
+            if chosen is None:
+                return ("needs_setup",
+                        f"distro {requested!r} is not installed — this host has: {', '.join(distros)}.")
+        else:
+            try:
+                chosen = resolve_distro("", distros, wsl.default_distro(exe, timeout=5))
+            except Exception:
+                chosen = distros[0]
+        user = (os.environ.get(ENV_USER) or "").strip()
+        if user:
+            try:
+                exists = wsl.user_exists(exe, chosen, user, timeout=5)
+            except Exception:
+                return ("needs_setup", f"could not check user {user!r} in distro {chosen!r}.")
+            if not exists:
+                return ("needs_setup", f"user {user!r} does not exist in distro {chosen!r}.")
         return ("ready", f"running in {chosen}")
 
     def setup_instructions(self) -> list[str]:
@@ -156,12 +186,26 @@ class WslProvider(TerminalEnvironmentProvider):
         if not distros:
             return rows + [(False, "WSL distros", "none installed — `wsl --install -d Ubuntu`")]
         rows.append((True, "WSL distros", ", ".join(distros)))
+        requested = (os.environ.get(ENV_DISTRO) or "").strip()
         try:
-            chosen = resolve_distro(os.environ.get(ENV_DISTRO), distros,
-                                    wsl.default_distro(exe))
+            chosen = resolve_distro(requested, distros,
+                                    None if requested else wsl.default_distro(exe))
         except Exception:
-            chosen = distros[0]
+            chosen = None
+        if chosen is None:
+            rows.append((False, "WSL backend distro",
+                         f"{requested} is not installed — this host has: {', '.join(distros)}"))
+            return rows
         rows.append((True, "WSL backend distro", f"{chosen} ({ENV_DISTRO} overrides)"))
+        user = (os.environ.get(ENV_USER) or "").strip()
+        if user:
+            try:
+                ok = wsl.user_exists(exe, chosen, user)
+            except Exception as exc:
+                ok, detail = False, f"could not check user {user!r}: {exc}"
+            else:
+                detail = f"{user} exists in {chosen}" if ok else f"{user} does not exist in {chosen}"
+            rows.append((ok, "WSL backend user", detail))
         return rows
 
     # --- environment construction -------------------------------------------
@@ -169,13 +213,19 @@ class WslProvider(TerminalEnvironmentProvider):
     def create_environment(self, *, cwd: str, timeout: int, task_id: str = "default",
                            image: Optional[str] = None, container_config: Optional[dict] = None,
                            **kwargs: Any):
-        from .environment import WslEnvironment
-
         exe = wsl.resolve_wsl()
         distros = wsl.list_distros(exe)
         if not distros:
             raise wsl.WslError("no WSL distro is installed; run `wsl --install -d Ubuntu` first")
-        distro = resolve_distro(os.environ.get(ENV_DISTRO), distros, wsl.default_distro(exe))
-        user = os.environ.get(ENV_USER) or None
-        return WslEnvironment(exe=exe, distro=distro or distros[0], cwd=cwd or "~",
+        requested = (os.environ.get(ENV_DISTRO) or "").strip()
+        distro = resolve_distro(requested, distros,
+                                None if requested else wsl.default_distro(exe))
+        if distro is None:
+            raise wsl.WslError(
+                f"WSL distro {requested!r} is not installed; this host has: {', '.join(distros)}")
+        user = (os.environ.get(ENV_USER) or "").strip() or None
+        if user and not wsl.user_exists(exe, distro, user):
+            raise wsl.WslError(f"WSL user {user!r} does not exist in distro {distro!r}")
+        from .environment import WslEnvironment
+        return WslEnvironment(exe=exe, distro=distro, cwd=cwd or "~",
                               timeout=timeout, user=user)

@@ -127,3 +127,9 @@ def mount_root(exe: str, distro: str, *, timeout: float = 15.0) -> str:
     """Where Windows drives are mounted in this distro (``/mnt`` unless wsl.conf moved it)."""
     unix_c = to_unix_path(exe, distro, "C:\\", timeout=timeout)
     return mount_root_from_c_drive(unix_c) if unix_c else DEFAULT_MOUNT_ROOT
+
+
+def user_exists(exe: str, distro: str, user: str, *, timeout: float = 15.0) -> bool:
+    """Whether *user* names an account in *distro* (``id -u <user>`` exits 0)."""
+    result = run_capture([exe, "-d", distro, "-e", "id", "-u", user], timeout=timeout)
+    return result.returncode == 0

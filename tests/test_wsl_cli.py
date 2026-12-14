@@ -120,6 +120,22 @@ class TestPathProbes:
                             lambda argv, timeout=0: completed(argv, 127, b"", b"wslpath: not found"))
         assert wsl.mount_root("wsl.exe", "Ubuntu") == "/mnt"
 
+    def test_user_exists_asks_the_distro(self, monkeypatch):
+        seen = {}
+
+        def fake(argv, timeout=0):
+            seen["argv"] = argv
+            return completed(argv, 0, b"1000\n")
+
+        monkeypatch.setattr(wsl, "run_capture", fake)
+        assert wsl.user_exists("wsl.exe", "Ubuntu", "dev") is True
+        assert seen["argv"] == ["wsl.exe", "-d", "Ubuntu", "-e", "id", "-u", "dev"]
+
+    def test_user_exists_false_for_unknown_user(self, monkeypatch):
+        monkeypatch.setattr(wsl, "run_capture",
+                            lambda argv, timeout=0: completed(argv, 1, b"", b"id: no such user"))
+        assert wsl.user_exists("wsl.exe", "Ubuntu", "nobody-here") is False
+
 
 class TestResolveWsl:
     @pytest.mark.skipif(sys.platform != "win32", reason="wsl.exe only exists on Windows")
