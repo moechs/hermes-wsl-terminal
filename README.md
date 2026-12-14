@@ -124,6 +124,10 @@ Changes against upstream 0.1.0, for current Hermes:
 - Prepends `SHLVL=2` on login runs. A login shell sources `~/.bash_logout`, whose
   `clear_console` exits 1 with no console attached; under `set -e` that makes a successful
   write report failure.
+- Declares `default_cwd` as `~`. Core's fallback for a backend that declares none is
+  `/root`, which is root-owned and 0700: a normal distro user cannot enter it, so every
+  command ran in `/` with a cwd-fallback notice and relative paths resolved against the
+  filesystem root.
 - Drops the cwd-marker rewrite, which is redundant once `-e` is used.
 
 Install: `hermes plugins install moechs/hermes-wsl-terminal`, then
