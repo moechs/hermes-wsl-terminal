@@ -51,6 +51,17 @@ class WslProvider(TerminalEnvironmentProvider):
     def env_description(self) -> str:
         return "a Linux shell inside a WSL distro on this Windows host (Windows drives are at /mnt/<drive>)"
 
+    @property
+    def default_cwd(self) -> Optional[str]:
+        """Start commands in the distro user's own home, never the generic ``/root``.
+
+        Hermes' fallback for a backend that declares nothing is ``/root``, which is a
+        root-owned 0700 directory: a normal distro user cannot enter it, so the wrapper's
+        ``cd`` fails and every command runs in ``/`` with a cwd-fallback warning. ``~``
+        is expanded inside the distro by the shell, which is exactly the home we want.
+        """
+        return "~"
+
     # --- availability --------------------------------------------------------
 
     def _resolve(self) -> Optional[str]:
