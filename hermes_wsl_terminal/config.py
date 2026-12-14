@@ -19,7 +19,6 @@ DEFAULT_MOUNT_ROOT = "/mnt"
 #: environment so a single Hermes install can drive more than one distro.
 ENV_DISTRO = "HERMES_WSL_DISTRO"
 ENV_USER = "HERMES_WSL_USER"
-ENV_MOUNT_ROOT = "HERMES_WSL_MOUNT_ROOT"
 
 #: ``C:\Users\me`` / ``C:/Users/me`` / ``C:`` — the drive letter is the whole parse.
 _DRIVE_RE = re.compile(r"^(?P<drive>[A-Za-z]):(?P<rest>.*)$", re.DOTALL)
@@ -54,7 +53,7 @@ def to_posix_path(host_path: str, *, mount_root: str = DEFAULT_MOUNT_ROOT) -> st
     normalized = text.replace("\\", "/")
     if normalized.startswith("//"):
         parts = [part for part in normalized.split("/") if part]
-        if parts and parts[0].lower() in _WSL_UNC_SHARES:
+        if len(parts) >= 2 and parts[0].lower() in _WSL_UNC_SHARES:
             # //wsl$/Distro/path or //wsl.localhost/Distro/path: the first two segments are
             # the share and the distro name, and neither exists inside the filesystem.
             rest = parts[2:]
@@ -66,9 +65,23 @@ def to_posix_path(host_path: str, *, mount_root: str = DEFAULT_MOUNT_ROOT) -> st
     match = _DRIVE_RE.match(normalized)
     if match:
         drive = match.group("drive").lower()
-        rest = match.group("rest").strip("/")
+        rest = match.group("rest")
+        if rest and not rest.startswith("/"):
+            # C:foo is relative to the current directory on that drive, which this
+            # function cannot know; leave it untouched rather than guess a path.
+            return normalized
         base = mount_root.rstrip("/")
-        return f"{base}/{drive}/{rest}" if rest else f"{base}/{drive}"
+        segments = []
+        for segment in rest.split("/"):
+            if not segment or segment == ".":
+                continue
+            if segment == "..":
+                if segments:
+                    segments.pop()
+                continue
+            segments.append(segment)
+        tail = "/".join(segments)
+        return f"{base}/{drive}/{tail}" if tail else f"{base}/{drive}"
     return normalized
 
 
@@ -80,7 +93,7 @@ def mount_root_from_c_drive(unix_c_drive: str) -> str:
     resolve.
     """
     text = (unix_c_drive or "").strip()
-    if not text.startswith("/"):
+    if not text.startswith("/") or text.startswith("//"):
         return DEFAULT_MOUNT_ROOT
     trimmed = text.rstrip("/")
     if trimmed == "/c":
@@ -126,12 +139,27 @@ def decode_cli_output(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+def match_distro(name: Optional[str], available: list[str]) -> Optional[str]:
+    """The entry of *available* naming *name*, or None. WSL matches distro names against
+    its registered list case-insensitively; return the registered spelling."""
+    wanted = (name or "").strip().casefold()
+    if not wanted:
+        return None
+    for candidate in available:
+        if candidate.strip().casefold() == wanted:
+            return candidate.strip()
+    return None
+
+
 def resolve_distro(explicit: Optional[str], available: list[str], default: Optional[str] = None) -> Optional[str]:
-    """Which distro a session runs in: explicit choice, then the distro's own default, then
-    the first registered one. None when the host has no distro at all."""
+    """Which distro a session runs in: an explicit choice that names an installed distro,
+    then the distro's own default, then the first registered one. None when the explicit
+    name is not installed or the host has no distro at all."""
     name = (explicit or "").strip()
     if name:
-        return name
+        return match_distro(name, available)
     if default:
-        return default
+        matched = match_distro(default, available)
+        if matched:
+            return matched
     return available[0] if available else None

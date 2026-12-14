@@ -5,6 +5,7 @@ import pytest
 from hermes_wsl_terminal.config import (
     DEFAULT_MOUNT_ROOT,
     decode_cli_output,
+    match_distro,
     mount_root_from_c_drive,
     parse_default_distro,
     parse_distro_list,
@@ -40,6 +41,9 @@ class TestToPosixPath:
     def test_unc_share_naming_only_a_distro_is_the_root(self):
         assert to_posix_path(r"\\wsl$\Ubuntu-24.04") == "/"
 
+    def test_unc_share_without_a_distro_is_left_alone(self):
+        assert to_posix_path(r"\\wsl.localhost") == "//wsl.localhost"
+
     def test_other_unc_shares_are_left_alone(self):
         # A network share is not reachable from inside the distro; rewriting it would point
         # the command at a path that cannot exist.
@@ -61,6 +65,17 @@ class TestToPosixPath:
         assert to_posix_path(r"C:\work", mount_root="/") == "/c/work"
         assert to_posix_path(r"C:\work", mount_root="/drives/") == "/drives/c/work"
 
+    def test_drive_paths_are_normalized_within_the_drive(self):
+        assert to_posix_path(r"C:\Users\..\Windows") == "/mnt/c/Windows"
+        assert to_posix_path(r"C:\a\..\..\..\..\etc") == "/mnt/c/etc"
+        assert to_posix_path("C:/a//b") == "/mnt/c/a/b"
+
+    def test_drive_relative_paths_are_not_guessed(self):
+        # C:foo is relative to the current directory on that drive; this function
+        # cannot know it, so it is passed through unchanged.
+        assert to_posix_path("C:relative") == "C:relative"
+        assert to_posix_path("C:.") == "C:."
+
 
 class TestMountRootFromCDrive:
     @pytest.mark.parametrize("reported, expected", [
@@ -73,7 +88,7 @@ class TestMountRootFromCDrive:
     def test_derives_the_root(self, reported, expected):
         assert mount_root_from_c_drive(reported) == expected
 
-    @pytest.mark.parametrize("reported", ["", "not a path", "/mnt/c/Users"])
+    @pytest.mark.parametrize("reported", ["", "not a path", "/mnt/c/Users", "//c"])
     def test_unexpected_output_falls_back_to_the_default(self, reported):
         assert mount_root_from_c_drive(reported) == DEFAULT_MOUNT_ROOT
 
@@ -129,3 +144,24 @@ class TestResolveDistro:
 
     def test_no_distros(self):
         assert resolve_distro(None, [], None) is None
+
+    def test_explicit_is_matched_case_insensitively(self):
+        assert resolve_distro("ubuntu", ["Ubuntu", "Debian"], "Ubuntu") == "Ubuntu"
+
+    def test_unknown_explicit_name_resolves_to_none(self):
+        assert resolve_distro("NotARealDistro", ["Ubuntu"], "Ubuntu") is None
+        assert resolve_distro("ubuntu", ["Ubuntu"], None) == "Ubuntu"
+
+    def test_default_is_matched_against_the_list(self):
+        assert resolve_distro("", ["Ubuntu", "Debian"], "debian") == "Debian"
+
+
+class TestMatchDistro:
+    def test_matches_case_insensitively_and_returns_the_registered_spelling(self):
+        assert match_distro("ubuntu", ["Ubuntu", "Debian"]) == "Ubuntu"
+        assert match_distro("  Debian ", ["Ubuntu", "Debian"]) == "Debian"
+
+    def test_unknown_or_empty(self):
+        assert match_distro("Nope", ["Ubuntu"]) is None
+        assert match_distro("", ["Ubuntu"]) is None
+        assert match_distro(None, ["Ubuntu"]) is None
